@@ -2,23 +2,45 @@ import os
 import piexif
 import shutil
 import sys
-from datetime import datetime, timedelta
-
+from datetime import datetime
 from PyQt6.QtCore import Qt, QDateTime, QTime, QEvent
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget, QLineEdit, QDateTimeEdit, QSpinBox, \
-    QTimeEdit
+from PyQt6.QtWidgets import (
+    QApplication, QLabel, QPushButton, QVBoxLayout, QWidget, QLineEdit,
+    QFileDialog, QStackedWidget, QSpinBox, QTimeEdit
+)
 
 
-class App(QWidget):
-    def __init__(self, src, dest):
+class MenuScreen(QWidget):
+    def __init__(self, start_cb):
         super().__init__()
-        s = QApplication.primaryScreen().availableGeometry()
-        w = int(s.width() * 0.7)
-        h = int(s.height() * 0.7)
-        self.setFixedSize(w, h)
+        self.start_cb = start_cb
+        self.src = QLineEdit()
+        self.dest = QLineEdit()
+        b1 = QPushButton("Selecionar Pasta de Fotos")
+        b2 = QPushButton("Selecionar pasta destino")
+        b3 = QPushButton("Iniciar")
+        b1.clicked.connect(lambda: self.src.setText(QFileDialog.getExistingDirectory(self)))
+        b2.clicked.connect(lambda: self.dest.setText(QFileDialog.getExistingDirectory(self)))
+        b3.clicked.connect(self.start)
+        l = QVBoxLayout(self)
+        l.addWidget(self.src)
+        l.addWidget(b1)
+        l.addWidget(self.dest)
+        l.addWidget(b2)
+        l.addWidget(b3)
+
+    def start(self):
+        if self.src.text() and self.dest.text():
+            self.start_cb(self.src.text(), self.dest.text())
+
+
+class EditorScreen(QWidget):
+    def __init__(self, src, dest, back_cb):
+        super().__init__()
         self.src = src
         self.dest = dest
+        self.back_cb = back_cb
         os.makedirs(dest, exist_ok=True)
 
         def extract_number(name):
@@ -48,7 +70,7 @@ class App(QWidget):
         self.time.setDisplayFormat("HH:mm:ss")
         self.time.setTime(QTime.currentTime())
 
-        self.btn = QPushButton("Save + Next")
+        self.btn = QPushButton("Salvar e ir pra proxima")
         self.btn.clicked.connect(self.next)
         l = QVBoxLayout(self)
         l.addWidget(self.img)
@@ -63,7 +85,9 @@ class App(QWidget):
         self.load()
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if event.type() == QEvent.Type.KeyPress and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter
+        ):
             self.next()
             return True
         return super().eventFilter(obj, event)
@@ -71,27 +95,23 @@ class App(QWidget):
     def load(self):
         f = os.path.join(self.src, self.files[self.i])
         pix = QPixmap(f)
-        w = self.img.width()
-        h = self.img.height()
-        pix = pix.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pix = pix.scaled(self.img.width(), self.img.height(),
+                         Qt.AspectRatioMode.KeepAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
         self.img.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.img.setPixmap(pix)
 
         if self.last_dt is None:
-            self.year.setValue(QDateTime.currentDateTime().date().year())
-            self.month.setValue(QDateTime.currentDateTime().date().month())
-            self.day.setValue(QDateTime.currentDateTime().date().day())
-            self.time.setTime(QTime.currentTime())
+            now = QDateTime.currentDateTime()
+            self.year.setValue(now.date().year())
+            self.month.setValue(now.date().month())
+            self.day.setValue(now.date().day())
+            self.time.setTime(now.time())
         else:
             base = QDateTime(
-                self.last_dt.year,
-                self.last_dt.month,
-                self.last_dt.day,
-                self.last_dt.hour,
-                self.last_dt.minute,
-                self.last_dt.second
+                self.last_dt.year, self.last_dt.month, self.last_dt.day,
+                self.last_dt.hour, self.last_dt.minute, self.last_dt.second
             ).addSecs(60)
-
             self.year.setValue(base.date().year())
             self.month.setValue(base.date().month())
             self.day.setValue(base.date().day())
@@ -116,13 +136,29 @@ class App(QWidget):
         if self.i < len(self.files):
             self.load()
         else:
-            self.close()
+            self.back_cb()
+
+
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.stack = QStackedWidget(self)
+        self.menu = MenuScreen(self.start_editor)
+        self.stack.addWidget(self.menu)
+        l = QVBoxLayout(self)
+        l.addWidget(self.stack)
+
+    def start_editor(self, src, dest):
+        editor = EditorScreen(src, dest, self.show_menu)
+        self.stack.addWidget(editor)
+        self.stack.setCurrentWidget(editor)
+
+    def show_menu(self):
+        self.stack.setCurrentWidget(self.menu)
 
 
 if __name__ == "__main__":
-    src = sys.argv[1]
-    dest = sys.argv[2]
     app = QApplication([])
-    w = App(src, dest)
+    w = MainWindow()
     w.show()
     sys.exit(app.exec())
