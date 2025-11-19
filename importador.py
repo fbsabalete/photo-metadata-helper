@@ -1,8 +1,11 @@
+import json
 import os
-import piexif
 import shutil
 import sys
+import time
 from datetime import datetime
+
+import piexif
 from PyQt6.QtCore import Qt, QDateTime, QTime, QEvent
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
@@ -53,7 +56,12 @@ class EditorScreen(QWidget):
             key=extract_number
         )
 
+        self.state_file = ".last_state.json"
+        self.history = []
+        self.last_enter_time = 0
         self.i = 0
+        self.load_state()
+
         self.last_dt = None
         self.img = QLabel()
 
@@ -72,22 +80,43 @@ class EditorScreen(QWidget):
 
         self.btn = QPushButton("Salvar e ir pra proxima")
         self.btn.clicked.connect(self.next)
+
+        self.backBtn = QPushButton("Anterior")
+        self.backBtn.clicked.connect(self.go_back)
+
         l = QVBoxLayout(self)
         l.addWidget(self.img)
         l.addWidget(self.year)
         l.addWidget(self.month)
         l.addWidget(self.day)
         l.addWidget(self.time)
+        l.addWidget(self.backBtn)
         l.addWidget(self.btn)
 
         self.installEventFilter(self)
 
         self.load()
 
+    def go_back(self):
+        if self.i <= 0:
+            return
+
+        prev_index = self.i - 1
+
+        if prev_index < len(self.history):
+            h = self.history[prev_index]
+            if os.path.exists(h["output"]):
+                os.remove(h["output"])
+
+        self.i = prev_index
+        self.load()
+
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.KeyPress and event.key() in (
-                Qt.Key.Key_Return, Qt.Key.Key_Enter
-        ):
+        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            now = time.time()
+            if now - self.last_enter_time < 0.25:
+                return True
+            self.last_enter_time = now
             self.next()
             return True
         return super().eventFilter(obj, event)
@@ -132,11 +161,45 @@ class EditorScreen(QWidget):
             exif["Exif"][piexif.ExifIFD.DateTimeOriginal] = t.encode()
             exif["0th"][piexif.ImageIFD.DateTime] = t.encode()
             piexif.insert(piexif.dump(exif), dst_f)
+            self.history.append({
+                "input": src_f,
+                "output": dst_f
+            })
+            self.save_state()
         self.i += 1
         if self.i < len(self.files):
             self.load()
         else:
+            self.clear_state()
             self.back_cb()
+
+    def load_state(self):
+        if not os.path.exists(self.state_file):
+            return
+        try:
+            with open(self.state_file, "r") as f:
+                state = json.load(f)
+            print(state.get("folder"))
+            print(self.src)
+            print(state.get("folder") == self.src)
+            if state.get("folder") == self.src:
+                self.i = state.get("last_index", 0) + 1
+        except:
+            pass
+
+    def save_state(self):
+        try:
+            with open(self.state_file, "w") as f:
+                json.dump({
+                    "folder": self.src,
+                    "last_index": self.i
+                }, f)
+        except:
+            pass
+
+    def clear_state(self):
+        if os.path.exists(self.state_file):
+            os.remove(self.state_file)
 
 
 class MainWindow(QWidget):
